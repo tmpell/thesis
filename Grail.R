@@ -18,12 +18,12 @@ library(ggplot2)
 #____________________________________________________________________________________
 
 # Set working directory to Desktop folder
-  setwd("~/Desktop/Thesis Code Sources")
+setwd("~/Desktop/Thesis Code Sources")
 #____________________________________________________________________________________
 
 #                     READING AND ORGANIZING DATA
 #____________________________________________________________________________________
-  
+
 # Read each yearly sheet from EHD-DVC-Statewide.xlsx
 ehd_dvc_2021 <- read_excel("EHD-DVC-Statewide.xlsx", sheet = "2021 EHD-DVC", skip = 1)
 ehd_dvc_2022 <- read_excel("EHD-DVC-Statewide.xlsx", sheet = "2022 EHD-DVC")
@@ -39,7 +39,7 @@ ehd_dvc_all <- bind_rows(
   ehd_dvc_2024,
   ehd_dvc_2025)
 
-# Reading the 16-mile grid and Indiana border shapefile
+# Reading the 4-mile grid and Indiana border shapefile
 grid_sf   <- st_read("State_grid_4mile")
 border_sf <- st_read("Indiana_State_Boundary_2020")
 
@@ -84,7 +84,7 @@ yearly_totals <- grid_merged_all %>%
   )
 
 
-ggplot(yearly_totals, aes(x = year, y = Total, fill = Variable)) +
+p_yearly_totals <- ggplot(yearly_totals, aes(x = year, y = Total, fill = Variable)) +
   geom_col(position = position_dodge(width = 0.75), width = 0.65) +
   geom_text(
     aes(label = scales::comma(Total)),
@@ -131,7 +131,7 @@ ehd_maps_df <- grid_merged_all %>%
 # ==============================================================================
 # OPTION 1: Discrete Severity Tiers Side-by-Side (Recommended — Matches Thesis Tiers)
 # ==============================================================================
-ggplot() +
+p_ehd_maps <- ggplot() +
   geom_sf(data = ehd_maps_df, aes(fill = ehd_category), color = NA) +
   geom_sf(data = border_sf, fill = "transparent", color = "black", linewidth = 0.4) +
   facet_wrap(~ year, nrow = 1) +
@@ -179,7 +179,7 @@ dvc_maps_df <- grid_merged_all %>%
 # Side-by-Side Spatial Map of Annual DVCs Across Indiana (2021–2025)
 # Uses a cool blue palette to visually distinguish DVC maps from red/orange EHD maps
 # ==============================================================================
-ggplot() +
+p_dvc_maps <- ggplot() +
   geom_sf(data = dvc_maps_df, aes(fill = dvc_category), color = NA) +
   geom_sf(data = border_sf, fill = "transparent", color = "black", linewidth = 0.4) +
   facet_wrap(~ year, nrow = 1) +
@@ -207,10 +207,7 @@ ggplot() +
     plot.margin     = margin(10, 10, 10, 10)
   )
 
-# Export high-resolution image matching the dimensions of your EHD map
-ggsave("Indiana_DVC_5Yr_Maps.png", width = 14, height = 5.5, dpi = 300, bg = "white")
-
-ggsave("Indiana_EHD_5Yr_Maps.png", width = 14, height = 5.5, dpi = 300, bg = "white")
+# (All figures are exported together in the EXPORT ALL FIGURES section at the end of this script)
 
 
 # 1. Summarize across 2021–2025 so each of the 2,405 grid cells appears once
@@ -262,7 +259,7 @@ grid_5yr$cluster <- factor(
 )
 
 # 6. Plot the 5-Year Bivariate LISA Cluster Map
-ggplot() +
+p_lisa <- ggplot() +
   geom_sf(data = grid_5yr, aes(fill = cluster), color = NA) +
   geom_sf(data = border_sf, fill = "transparent", color = "black", linewidth = 0.7) +
   scale_fill_manual(
@@ -276,8 +273,9 @@ ggplot() +
     name = "Bivariate LISA (p < 0.05)"
   ) +
   theme_minimal() +
+  theme(axis.text.x = element_text(size = 6, angle = 45, hjust = 1)) +
   labs(
-    title    = "Bivariate Spatial Autocorrelation (2021–2025 Totals): EHD vs. Lagged DVC",
+    title    = "Bivariate Spatial Cross-Correlation (2021–2025 Totals): EHD vs. Lagged DVC",
     subtitle = paste0("Global Bivariate Moran's I = ", round(biv_moran_5yr$t0, 4))
   )
 
@@ -363,7 +361,7 @@ comparison_table <- comparison_table %>%
     # Place labels above positive bars and below negative bars
     label_vjust = ifelse(Bivariate_Moran_I >= 0, -0.35, 1.3))
 
-ggplot(comparison_table, aes(x = Period, y = Bivariate_Moran_I, fill = Bar_Group)) +
+p_moran_bar <- ggplot(comparison_table, aes(x = Period, y = Bivariate_Moran_I, fill = Bar_Group)) +
   geom_col(width = 0.6) +
   geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
   geom_text(
@@ -452,7 +450,7 @@ irr_df <- data.frame(
 irr_df$Term <- factor(irr_df$Term, levels = rev(irr_df$Term))
 
 # 2. Plot Incidence Rate Ratios with 95% Confidence Intervals
-ggplot(irr_df, aes(x = IRR, y = Term)) +
+p_irr <- ggplot(irr_df, aes(x = IRR, y = Term)) +
   geom_vline(xintercept = 1, linetype = "dashed", color = "gray40") +
   geom_errorbarh(aes(xmin = CI_Lower, xmax = CI_Upper), height = 0.2, color = "#2c7bb6", linewidth = 0.8) +
   geom_point(size = 3.5, color = "#d7191c") +
@@ -508,6 +506,14 @@ summary(m_era)
 
 # Compute the exact combined slope, SE, and p-value for 2024–2025
 wald(m_era, "ehd_total + ehd_total:is_2024_2025 = 0")
+
+panel_robust <- panel_robust %>% mutate(is_2021_2023 = 1 - is_2024_2025)
+
+m_era2 <- fepois(
+  dvc_total ~ ehd_total:is_2021_2023 + ehd_total:is_2024_2025 + ehd_spatial_lag | grid_id + year,
+  data = panel_robust, cluster = ~grid_id
+)
+summary(m_era2)
 
 # ==============================================================================
 # TEST 2: Leave-One-Year-Out Sensitivity (Dropping 2024 or 2025 Individually)
@@ -572,15 +578,24 @@ tier_df <- data.frame(
 tier_df$Tier <- factor(tier_df$Tier, levels = tier_df$Tier)
 
 # 2. Plot the non-linear threshold drop in DVCs across EHD severity tiers
-ggplot(tier_df, aes(x = Tier, y = IRR, color = Sig)) +
+p_tiers <- ggplot(tier_df, aes(x = Tier, y = IRR, color = Sig)) +
   geom_hline(yintercept = 1, linetype = "dashed", color = "gray40") +
   geom_errorbar(aes(ymin = CI_Lower, ymax = CI_Upper), width = 0.15, linewidth = 0.9) +
   geom_point(size = 4) +
+  geom_text(
+    aes(label = scales::percent(IRR, accuracy = 0.1)), # Displays e.g. "92.4%" to match y-axis
+    hjust = 0,                                         # Left-aligns text starting right of the dot
+    nudge_x = 0.12,                                    # Offsets text horizontally past the point
+    size = 3.6,
+    fontface = "bold",
+    show.legend = FALSE                                # Prevents "a" from appearing in legend dots
+  ) +
   scale_color_manual(
     values = c("Reference" = "gray30", "Not Significant" = "#999999",
                "p < 0.05" = "#fdae61", "p < 0.01" = "#d7191c"),
     name   = "Significance"
   ) +
+  scale_x_discrete(expand = expansion(add = c(0.4, 0.7))) + # Gives extra room on the right for the last label
   scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
   theme_minimal() +
   labs(
@@ -589,3 +604,46 @@ ggplot(tier_df, aes(x = Tier, y = IRR, color = Sig)) +
     x        = "Annual EHD Outbreak Severity Tier (Per 4-Mile Grid Cell)",
     y        = "Relative DVC Rate (Incidence Rate Ratio)"
   )
+
+# ==============================================================================
+# EXPORT ALL FIGURES (all ggsave calls in one place)
+# ==============================================================================
+# Each plot above was saved to an object (p_*). Run this section after the whole
+# script has been run. To preview any figure in RStudio, type its object name,
+# e.g. p_irr
+#
+# Files are written to a "figures" folder inside the working directory.
+# Widths of 6.5 in match a standard page with 1-inch margins.
+# Optional: add  device = ragg::agg_png  to any PNG call to avoid the en dash
+# ("mbcsToSbcs") warning (requires the ragg package).
+
+fig_dir <- "figures"
+dir.create(fig_dir, showWarnings = FALSE)
+
+# 1. Annual EHD vs. DVC statewide totals (bar chart)
+ggsave(file.path(fig_dir, "Annual_EHD_vs_DVC_Totals.png"),
+       plot = p_yearly_totals, width = 6.5, height = 4, dpi = 300, bg = "white")
+
+# 2. EHD severity-tier maps, 2021-2025
+ggsave(file.path(fig_dir, "Indiana_EHD_5Yr_Maps.png"),
+       plot = p_ehd_maps, width = 7.5, height = 4, dpi = 300, bg = "white")
+
+# 3. DVC tier maps, 2021-2025
+ggsave(file.path(fig_dir, "Indiana_DVC_5Yr_Maps.png"),
+       plot = p_dvc_maps, width = 7.5, height = 4, dpi = 300, bg = "white")
+
+# 4. Bivariate LISA cluster map (2021-2025 totals)
+ggsave(file.path(fig_dir, "Bivariate_LISA_Cluster_Map.png"),
+       plot = p_lisa, width = 9, height = 4, dpi = 300, bg = "white")
+
+# 5. Global bivariate Moran's I comparison (annual vs. 5-year total)
+ggsave(file.path(fig_dir, "Global_Bivariate_Moran_I.png"),
+       plot = p_moran_bar, width = 6.5, height = 5, dpi = 300, bg = "white")
+
+# 6. IRR coefficient plot (main Poisson model)
+ggsave(file.path(fig_dir, "IRR_Main_Model.png"),
+       plot = p_irr, width = 8.5, height = 4, dpi = 300, bg = "white")
+
+# 7. Severity tier threshold plot
+ggsave(file.path(fig_dir, "EHD_Severity_Tier_Threshold.png"),
+       plot = p_tiers, width = 7.5, height = 4, dpi = 300, bg = "white")
